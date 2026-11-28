@@ -14,6 +14,7 @@ if ! command -v g++ >/dev/null 2>&1; then
 fi
 
 echo "=== 编译 libsquish（DXT 纹理解压）==="
+mkdir -p build
 SQUISH_DIR="includes/libsquish"
 SQUISH_OBJS=()
 for f in "$SQUISH_DIR"/*.cpp; do
@@ -24,7 +25,6 @@ done
 echo "libsquish 编译完成，共 ${#SQUISH_OBJS[@]} 个对象文件"
 
 echo "=== 编译主程序 ==="
-mkdir -p build
 g++ -O2 -std=c++17 \
   -DLZ4_DISABLE_DEPRECATE_WARNINGS \
   -Iincludes/libsquish \
