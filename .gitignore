@@ -1,0 +1,16 @@
+# Windows 预编译二进制（Linux 编译不需要）
+includes/libsquish/win32/
+includes/libsquish/win64/
+includes/lz4_v1_8_2_win32/dll/
+includes/lz4_v1_8_2_win32/static/
+includes/lz4_v1_8_2_win64/dll/
+includes/lz4_v1_8_2_win64/static/
+includes/zlib/bin/
+includes/zlib/lib/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.obj
+*.o
+build/
