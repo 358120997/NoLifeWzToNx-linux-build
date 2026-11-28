@@ -27,6 +27,7 @@ echo "libsquish 编译完成，共 ${#SQUISH_OBJS[@]} 个对象文件"
 echo "=== 编译主程序 ==="
 g++ -O2 -std=c++17 \
   -DLZ4_DISABLE_DEPRECATE_WARNINGS \
+  -DNL_NO_CODECVT \
   -Iincludes/libsquish \
   -Iincludes/lz4_v1_8_2_win64/include \
   -Iincludes/zlib/include \
