@@ -1330,11 +1330,30 @@ struct dirtonx : wztonx {
             auto img_node_id = static_cast<id_t>(1 + i);
             auto & img_node = nodes[img_node_id];
             img_node.name = add_string(rel);
-            // 打开该 img 文件并解析
-            in.open(u8string(p));
-            img(img_node_id, 0);
-            in.close();
-            std::cout << "  [" << (i + 1) << "/" << img_paths.size() << "] " << rel << std::endl;
+            // 打开该 img 文件并解析；失败则跳过该 img（保留空节点）
+            size_t nodes_before = nodes.size();
+            size_t bitmaps_before = bitmaps.size();
+            size_t audios_before = audios.size();
+            size_t sort_before = nodes_to_sort.size();
+            size_t uols_before = uols.size();
+            size_t links_before = links.size();
+            try {
+                in.open(u8string(p));
+                img(img_node_id, 0);
+                in.close();
+                std::cout << "  [" << (i + 1) << "/" << img_paths.size() << "] " << rel << " OK" << std::endl;
+            } catch (std::exception const & e) {
+                try { in.close(); } catch (...) {}
+                nodes.resize(nodes_before);
+                bitmaps.resize(bitmaps_before);
+                audios.resize(audios_before);
+                nodes_to_sort.resize(sort_before);
+                uols.resize(uols_before);
+                links.resize(links_before);
+                img_node = node{};
+                img_node.name = add_string(rel);
+                std::cout << "  [" << (i + 1) << "/" << img_paths.size() << "] " << rel << " SKIPPED: " << e.what() << std::endl;
+            }
         }
         finish_parse();
     }
