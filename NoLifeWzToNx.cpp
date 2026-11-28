@@ -186,7 +186,7 @@ struct imapfile {
     }
     ~imapfile() {
         munmap(const_cast<char *>(base), file_size);
-        close(file_handle);
+        ::close(file_handle);
     }
 #endif
     size_t tell() { return static_cast<size_t>(offset - base); }
