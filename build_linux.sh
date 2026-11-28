@@ -38,3 +38,4 @@ g++ -O2 -std=c++17 \
 echo "=== 编译完成 ==="
 ls -la build/NoLifeWzToNx
 file build/NoLifeWzToNx || true
+
