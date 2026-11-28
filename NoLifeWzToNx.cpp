@@ -192,6 +192,18 @@ struct imapfile {
     size_t tell() { return static_cast<size_t>(offset - base); }
     void seek(size_t n) { offset = base + n; }
     void skip(size_t n) { offset += n; }
+    void close() {
+#ifdef _WIN32
+        if (base) { UnmapViewOfFile(base); base = nullptr; }
+        if (map_handle) { CloseHandle(map_handle); map_handle = nullptr; }
+        if (file_handle) { CloseHandle(file_handle); file_handle = nullptr; }
+#else
+        if (base && base != reinterpret_cast<char const *>(-1)) { munmap(const_cast<char *>(base), file_size); base = nullptr; }
+        if (file_handle) { ::close(file_handle); file_handle = 0; }
+        file_size = 0;
+#endif
+        offset = nullptr;
+    }
     template <typename T>
     T read() {
         auto & v = *reinterpret_cast<T const *>(offset);
@@ -1272,6 +1284,61 @@ struct imgtonx : wztonx {
         finish_parse();
     }
 };
+struct dirtonx : wztonx {
+    dirtonx(sys::path dirname, bool client, bool hc) : wztonx{dirname, client, hc} {
+        // 输入是目录，输出 <dirname>.nx
+        nxfilename = u8string(dirname);
+        // 去掉末尾斜杠
+        while (!nxfilename.empty() && (nxfilename.back() == '/' || nxfilename.back() == '\\'))
+            nxfilename.pop_back();
+        nxfilename += ".nx";
+    }
+    void parse_file() override {
+        std::cout << "Parsing directory input......." << std::endl;
+        add_string({});
+        // 收集目录下所有 .img 文件（相对路径）
+        std::vector<sys::path> img_paths;
+        for (sys::recursive_directory_iterator it{wzfilename}, end{}; it != end; ++it) {
+            auto const & p = it->path();
+            if (u8string(p.extension()) == ".img") {
+                img_paths.push_back(p);
+            }
+        }
+        std::sort(img_paths.begin(), img_paths.end());
+        std::cout << "Found " << img_paths.size() << " img files" << std::endl;
+        if (img_paths.empty()) throw std::runtime_error("No .img files in directory");
+
+        // root node (index 0)，children 指向所有 img node
+        auto & root = nodes[0];
+        root.children = 1;
+        root.num = static_cast<uint16_t>(img_paths.size());
+        nodes.resize(1 + img_paths.size());
+
+        for (size_t i = 0; i < img_paths.size(); ++i) {
+            auto const & p = img_paths[i];
+            // 相对路径作为 img 名字（含子目录）
+            std::string rel;
+            {
+                auto abs = u8string(p);
+                auto base = u8string(wzfilename);
+                if (!base.empty() && (base.back() != '/' && base.back() != '\\')) base += '/';
+                if (abs.rfind(base, 0) == 0)
+                    rel = abs.substr(base.size());
+                else
+                    rel = abs;
+            }
+            auto img_node_id = static_cast<id_t>(1 + i);
+            auto & img_node = nodes[img_node_id];
+            img_node.name = add_string(rel);
+            // 打开该 img 文件并解析
+            in.open(u8string(p));
+            img(img_node_id, 0);
+            in.close();
+            std::cout << "  [" << (i + 1) << "/" << img_paths.size() << "] " << rel << std::endl;
+        }
+        finish_parse();
+    }
+};
 }
 int main(int argc, char ** argv) {
     auto old = std::cerr.rdbuf();
@@ -1332,8 +1399,12 @@ Converts WZ files into NX files
         if (sys::is_regular_file(p)) {
             if (info_only) show_info(p); else convert(p);
         } else if (sys::is_directory(p)) {
-            for (sys::recursive_directory_iterator it{p}, end{}; it != end; ++it) {
-                if (info_only) show_info(*it); else convert(*it);
+            // 目录 → 聚合转换成一个 .nx（目录名.nx），root 下是目录内所有 .img
+            try {
+                nl::dirtonx{p, type == client, hc}.convert_file();
+            } catch (std::exception const & e) {
+                std::cerr << "Error converting directory " << u8string(p) << ": " << e.what() << std::endl;
+                std::cout << "\nError converting directory " << u8string(p) << ": " << e.what() << std::endl;
             }
         }
     }
