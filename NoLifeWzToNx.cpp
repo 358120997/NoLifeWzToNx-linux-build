@@ -1230,7 +1230,10 @@ struct wztonx {
             if (check != pixels * 4) {
                 std::cerr << "Size mismatch: " << std::dec << width << "," << height << "," << decompressed << "," << f1 << "," << f2 << std::endl;
                 std::cerr << "  [bitmap " << index << "] file=" << b.file << " data=" << b.data << " length=" << length << std::endl;
-                throw std::runtime_error("halp!");
+                // 用空白数据填充，避免整个转换因个别异常 bitmap 失败
+                f1 = 2; f2 = 0;
+                decompressed = static_cast<int>(size);
+                input.assign(static_cast<size_t>(size), 0);
             }
             switch (f1) {
             case 1:
