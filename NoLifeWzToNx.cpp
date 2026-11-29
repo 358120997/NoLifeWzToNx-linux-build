@@ -1110,6 +1110,11 @@ struct wztonx {
                 std::cerr << "Invalid image size: " << std::dec << width << ", " << height << std::endl;
                 throw std::runtime_error{"fak"};
             }
+            // DEBUG: 打印 bitmap 来源信息
+            if (index < 3 || width <= 0 || height <= 0 || width > 4096 || height > 4096) {
+                std::cerr << "[DBG bitmap " << index << "] file=" << b.file << " data=" << b.data
+                          << " width=" << width << " height=" << height << std::endl;
+            }
             auto f1 = in.read_cint();
             auto f2 = static_cast<unsigned>(in.read<uint8_t>()); // Cast away from char to preserve sanity
             auto n1 = in.read<uint32_t>();
