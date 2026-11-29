@@ -1090,6 +1090,7 @@ struct wztonx {
     void write_bitmaps() {
         std::cout << "Writing bitmaps.....";
         out.seek(bitmap_table_offset);
+        std::ofstream file(nxfilename, std::ios::app | std::ios::binary);
         std::vector<uint8_t> input;
         std::vector<uint8_t> output;
         std::string cur_file;
