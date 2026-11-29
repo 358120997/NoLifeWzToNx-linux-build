@@ -315,10 +315,12 @@ struct node {
 struct audio {
     uint32_t length;
     uint64_t data;
+    std::string file;   // 来源 img 文件绝对路径（dirtonx 多文件模式需要）
 };
 struct bitmap {
     uint64_t data;
     uint8_t const * key;
+    std::string file;   // 来源 img 文件绝对路径（dirtonx 多文件模式需要）
 };
 // WZ version hash helpers
 static uint32_t compute_version_hash(int version) {
@@ -360,6 +362,7 @@ struct wztonx {
     std::vector<std::vector<id_t>> links;
     std::vector<bitmap> bitmaps;
     std::vector<audio> audios;
+    std::string current_img_file;   // 当前正在解析的 img 文件绝对路径（dirtonx 模式记录）
     size_t offset, node_offset, string_offset, string_table_offset, bitmap_offset,
         bitmap_table_offset, audio_offset, audio_table_offset;
     bool client, hc;
@@ -697,7 +700,7 @@ struct wztonx {
             auto & nn = nodes[prop_node];
             nn.data_type = node::type::bitmap;
             nn.data.bitmap.id = static_cast<uint32_t>(bitmaps.size());
-            bitmaps.push_back({in.tell(), reinterpret_cast<uint8_t const *>(u8key)});
+            bitmaps.push_back({in.tell(), reinterpret_cast<uint8_t const *>(u8key), current_img_file});
             nn.data.bitmap.width = static_cast<uint16_t>(in.read_cint());
             nn.data.bitmap.height = static_cast<uint16_t>(in.read_cint());
         } else if (st == "Shape2D#Vector2D") {
@@ -726,6 +729,7 @@ struct wztonx {
             n.data.audio.length = a.length;
             in.read_cint();
             a.data = in.tell();
+            a.file = current_img_file;
             audios.push_back(a);
         } else if (st == "UOL") {
             in.skip(1);
@@ -890,6 +894,7 @@ struct wztonx {
         std::cerr << "Working on " << wzfilename << std::endl;
         std::cout << "Parsing input.......";
         in.open(wzfilename);
+        current_img_file = wzfilename;
         auto magic = in.read<uint32_t>();
         if (magic != 0x31474B50) throw std::runtime_error("Not a valid WZ file");
         in.skip(8);
@@ -1069,17 +1074,33 @@ struct wztonx {
             audio_off += a.length;
         }
         out.seek(audio_offset);
-        for (auto & a : audios) out.write(in.base + a.data, a.length);
+        // dirtonx 多文件模式：每个 audio 的数据在各自 img 文件里，需按 file 重新打开读取
+        std::string cur_file;
+        for (auto & a : audios) {
+            if (a.file != cur_file) {
+                if (!cur_file.empty()) in.close();
+                if (!a.file.empty()) in.open(a.file);
+                cur_file = a.file;
+            }
+            out.write(in.base + a.data, a.length);
+        }
+        if (!cur_file.empty()) in.close();
         std::cout << "Done!" << std::endl;
     }
     void write_bitmaps() {
         std::cout << "Writing bitmaps.....";
         out.seek(bitmap_table_offset);
-        std::ofstream file(nxfilename, std::ios::app | std::ios::binary);
         std::vector<uint8_t> input;
         std::vector<uint8_t> output;
+        std::string cur_file;
         for (auto index = 0u; index < bitmaps.size(); ++index) {
             auto & b = bitmaps[index];
+            // dirtonx 多文件模式：bitmap 数据在各自 img 文件里，按 file 重新打开
+            if (b.file != cur_file) {
+                if (!cur_file.empty()) in.close();
+                if (!b.file.empty()) in.open(b.file);
+                cur_file = b.file;
+            }
             out.write<uint64_t>(bitmap_offset);
             in.seek(b.data);
             auto width = in.read_cint();
@@ -1256,6 +1277,7 @@ struct wztonx {
             file.write(reinterpret_cast<char const *>(&final_size), 4);
             file.write(reinterpret_cast<char const *>(output.data()), final_size);
         }
+        if (!cur_file.empty()) in.close();
         std::cout << "Done!" << std::endl;
     }
     wztonx(sys::path filename, bool client, bool hc) : client(client), hc(hc) {
@@ -1280,6 +1302,7 @@ struct imgtonx : wztonx {
     void parse_file() override {
         std::cout << "Parsing input.......";
         in.open(wzfilename);
+        current_img_file = wzfilename;
         add_string({});
         img(0, 0);
         finish_parse();
@@ -1423,6 +1446,7 @@ struct dirtonx : wztonx {
             size_t links_before = links.size();
             try {
                 in.open(entries[ei].abspath);
+                current_img_file = entries[ei].abspath;
                 img(img_node_id, 0);
                 in.close();
                 std::cout << "  [" << (ei + 1) << "/" << entries.size() << "] " << entries[ei].rel << " OK" << std::endl;
