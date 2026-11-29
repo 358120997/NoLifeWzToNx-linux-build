@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <functional>
 #ifndef NL_NO_CODECVT
 #include <codecvt>
 #endif
@@ -1294,7 +1295,7 @@ struct dirtonx : wztonx {
         nxfilename += ".nx";
     }
     void parse_file() override {
-        std::cout << "Parsing directory input......." << std::endl;
+        std::cout << "Parsing directory input (nested)......." << std::endl;
         add_string({});
         // 收集目录下所有 .img 文件（相对路径）
         std::vector<sys::path> img_paths;
@@ -1308,29 +1309,111 @@ struct dirtonx : wztonx {
         std::cout << "Found " << img_paths.size() << " img files" << std::endl;
         if (img_paths.empty()) throw std::runtime_error("No .img files in directory");
 
-        // root node (index 0)，children 指向所有 img node
-        auto & root = nodes[0];
-        root.children = 1;
-        root.num = static_cast<uint16_t>(img_paths.size());
-        nodes.resize(1 + img_paths.size());
-
-        for (size_t i = 0; i < img_paths.size(); ++i) {
-            auto const & p = img_paths[i];
-            // 相对路径作为 img 名字（含子目录）
+        // 计算相对路径（含子目录，如 "Back/login.img"）
+        std::string base = u8string(wzfilename);
+        if (!base.empty() && base.back() != '/' && base.back() != '\\') base += '/';
+        struct entry_t { std::string rel; std::string abspath; };
+        std::vector<entry_t> entries;
+        entries.reserve(img_paths.size());
+        for (auto const & p : img_paths) {
+            auto abs = u8string(p);
             std::string rel;
-            {
-                auto abs = u8string(p);
-                auto base = u8string(wzfilename);
-                if (!base.empty() && (base.back() != '/' && base.back() != '\\')) base += '/';
-                if (abs.rfind(base, 0) == 0)
-                    rel = abs.substr(base.size());
-                else
-                    rel = abs;
+            if (abs.rfind(base, 0) == 0) rel = abs.substr(base.size()); else rel = abs;
+            entries.push_back({rel, abs});
+        }
+
+        // 切分相对路径为段
+        auto split_rel = [](std::string const & rel) -> std::vector<std::string> {
+            std::vector<std::string> parts;
+            size_t start = 0;
+            while (start < rel.size()) {
+                auto pos = rel.find('/', start);
+                if (pos == std::string::npos) { parts.push_back(rel.substr(start)); break; }
+                parts.push_back(rel.substr(start, pos - start));
+                start = pos + 1;
             }
-            auto img_node_id = static_cast<id_t>(1 + i);
-            auto & img_node = nodes[img_node_id];
-            img_node.name = add_string(rel);
-            // 打开该 img 文件并解析；失败则跳过该 img（保留空节点）
+            return parts;
+        };
+
+        // 构建目录 trie：trie 节点 = 目录；叶子 img 记录 entries 索引
+        struct trie_node {
+            std::map<std::string, size_t> dirs;   // 子目录名 -> trie 索引
+            std::vector<size_t> imgs;             // 该目录下直接 img 的 entries 索引
+        };
+        std::vector<trie_node> trie(1);  // trie[0] = root 目录
+        for (size_t ei = 0; ei < entries.size(); ++ei) {
+            auto parts = split_rel(entries[ei].rel);
+            size_t cur = 0;
+            for (size_t k = 0; k + 1 < parts.size(); ++k) {
+                auto it = trie[cur].dirs.find(parts[k]);
+                if (it == trie[cur].dirs.end()) {
+                    size_t ni = trie.size();
+                    trie.emplace_back();
+                    trie[cur].dirs[parts[k]] = ni;
+                    cur = ni;
+                } else {
+                    cur = it->second;
+                }
+            }
+            trie[cur].imgs.push_back(ei);
+        }
+
+        // 深度优先分配结构节点（目录 + img），nodes[0] 已是 root
+        // entry_to_node：entries 索引 -> img 节点 id
+        std::vector<id_t> entry_to_node(entries.size(), static_cast<id_t>(-1));
+
+        // 递归构建：为 trie 目录节点 tn 分配结构节点，返回其节点 id
+        // parent_node_id 若 >= 0，则把 parent 的 children/num 指向本目录的子节点
+        std::function<id_t(size_t, id_t)> build = [&](size_t tn, id_t parent_id) -> id_t {
+            size_t child_count = trie[tn].dirs.size() + trie[tn].imgs.size();
+            id_t first_child = static_cast<id_t>(nodes.size());
+            nodes.resize(nodes.size() + child_count);
+            if (parent_id >= 0) {
+                auto & pn = nodes[parent_id];
+                pn.children = first_child;
+                pn.num = static_cast<uint16_t>(child_count);
+            }
+            // 收集子项并按名排序（目录与 img 混排，字典序）
+            struct child_ref { std::string name; bool is_dir; size_t trie_idx; size_t entry_idx; };
+            std::vector<child_ref> children;
+            children.reserve(child_count);
+            for (auto const & kv : trie[tn].dirs)
+                children.push_back({kv.first, true, kv.second, 0});
+            for (auto ei : trie[tn].imgs) {
+                auto parts = split_rel(entries[ei].rel);
+                children.push_back({parts.back(), false, 0, ei});
+            }
+            std::sort(children.begin(), children.end(), [](child_ref const & a, child_ref const & b) {
+                return a.name < b.name;
+            });
+            for (size_t ci = 0; ci < children.size(); ++ci) {
+                id_t cid = static_cast<id_t>(first_child + ci);
+                auto & cn = nodes[cid];
+                cn.name = add_string(children[ci].name);
+                cn.children = 0;
+                cn.num = 0;
+                if (children[ci].is_dir) {
+                    build(children[ci].trie_idx, cid);
+                } else {
+                    entry_to_node[children[ci].entry_idx] = cid;
+                }
+            }
+            return first_child;
+        };
+
+        // root 特殊处理：nodes[0] 的 children/num 指向顶层子节点
+        build(0, -1);
+        {
+            auto & root = nodes[0];
+            // build(0,-1) 已把顶层子节点分配在 nodes[1..]，root 指向它们
+            root.children = 1;
+            root.num = static_cast<uint16_t>(trie[0].dirs.size() + trie[0].imgs.size());
+        }
+
+        // 逐个 img 解析内容（内容节点追加到数组末尾）
+        for (size_t ei = 0; ei < entries.size(); ++ei) {
+            id_t img_node_id = entry_to_node[ei];
+            if (img_node_id == static_cast<id_t>(-1)) continue;
             size_t nodes_before = nodes.size();
             size_t bitmaps_before = bitmaps.size();
             size_t audios_before = audios.size();
@@ -1338,10 +1421,10 @@ struct dirtonx : wztonx {
             size_t uols_before = uols.size();
             size_t links_before = links.size();
             try {
-                in.open(u8string(p));
+                in.open(entries[ei].abspath);
                 img(img_node_id, 0);
                 in.close();
-                std::cout << "  [" << (i + 1) << "/" << img_paths.size() << "] " << rel << " OK" << std::endl;
+                std::cout << "  [" << (ei + 1) << "/" << entries.size() << "] " << entries[ei].rel << " OK" << std::endl;
             } catch (std::exception const & e) {
                 try { in.close(); } catch (...) {}
                 nodes.resize(nodes_before);
@@ -1350,9 +1433,10 @@ struct dirtonx : wztonx {
                 nodes_to_sort.resize(sort_before);
                 uols.resize(uols_before);
                 links.resize(links_before);
+                auto & img_node = nodes[img_node_id];
                 img_node = node{};
-                img_node.name = add_string(rel);
-                std::cout << "  [" << (i + 1) << "/" << img_paths.size() << "] " << rel << " SKIPPED: " << e.what() << std::endl;
+                img_node.name = add_string(entries[ei].rel);
+                std::cout << "  [" << (ei + 1) << "/" << entries.size() << "] " << entries[ei].rel << " SKIPPED: " << e.what() << std::endl;
             }
         }
         finish_parse();
