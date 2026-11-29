@@ -1364,11 +1364,12 @@ struct dirtonx : wztonx {
 
         // 递归构建：为 trie 目录节点 tn 分配结构节点，返回其节点 id
         // parent_node_id 若 >= 0，则把 parent 的 children/num 指向本目录的子节点
+        const id_t NO_PARENT = static_cast<id_t>(-1);
         std::function<id_t(size_t, id_t)> build = [&](size_t tn, id_t parent_id) -> id_t {
             size_t child_count = trie[tn].dirs.size() + trie[tn].imgs.size();
             id_t first_child = static_cast<id_t>(nodes.size());
             nodes.resize(nodes.size() + child_count);
-            if (parent_id >= 0) {
+            if (parent_id != NO_PARENT) {
                 auto & pn = nodes[parent_id];
                 pn.children = first_child;
                 pn.num = static_cast<uint16_t>(child_count);
@@ -1402,7 +1403,7 @@ struct dirtonx : wztonx {
         };
 
         // root 特殊处理：nodes[0] 的 children/num 指向顶层子节点
-        build(0, -1);
+        build(0, NO_PARENT);
         {
             auto & root = nodes[0];
             // build(0,-1) 已把顶层子节点分配在 nodes[1..]，root 指向它们
