@@ -1229,6 +1229,7 @@ struct wztonx {
             }
             if (check != pixels * 4) {
                 std::cerr << "Size mismatch: " << std::dec << width << "," << height << "," << decompressed << "," << f1 << "," << f2 << std::endl;
+                std::cerr << "  [bitmap " << index << "] file=" << b.file << " data=" << b.data << " length=" << length << std::endl;
                 throw std::runtime_error("halp!");
             }
             switch (f1) {
